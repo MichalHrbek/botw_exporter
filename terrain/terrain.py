@@ -3,13 +3,15 @@ import numpy as np
 from terrain.tscb import *
 from terrain.hght import decode_hght, HeightMapTile
 from terrain.mate import decode_mate, MaterialMapTile
+from terrain.water import decode_water
 from config import INPUT_MAT_TYPES, OUTPUT_MAT_COLORS, LOD_LEVEL_COLORS
 
 class Terrain:
-    def __init__(self, game_path):
+    def __init__(self, game_path: str, update_path: str):
         self.game_path = game_path
+        self.update_path = update_path
         self.tscb = TscbParser.parse_file(game_path + os.path.join("content", "Terrain", "A", "MainField.tscb"))
-        self.loader = TerrainLoader(self.tscb, self.game_path)
+        self.loader = TerrainLoader(self.tscb, self.game_path, self.update_path)
         
     def colorize_heightmap(heightmap: np.ndarray, lowland_rgb = (41,24,0), peak_rgb = (201, 196, 181), interval: int = 10, h_min = 0.0, h_max = 800.0) -> np.ndarray:
         h = np.asarray(heightmap.T, dtype=np.float32)
@@ -41,7 +43,7 @@ class Terrain:
         rgb = ((c1 * (255 - w) + c2 * w) >> 8)
         return rgb.astype(np.uint8)
 
-    def export(self, folder: str, lods: list[int]) -> None:
+    def export(self, folder: str, lods: list[int], do_hght: bool = True, do_mate: bool = True, do_water: bool = True) -> None:
         tiles = []
         scales = set([LEVEL2SCALE[i] for i in lods])
         for i in self.tscb.tiles:
@@ -53,26 +55,37 @@ class Terrain:
                 "scale": i.scale,
                 "lod": SCALE2LEVEL[i.scale],
                 "name": i.name,
+                "water": i.has_water(),
             })
 
         header = {
             "max_height": self.tscb.max_height,
             "world_scale": self.tscb.world_scale,
             "tiles": tiles,
+            "uv_scales": [[i.uvx, i.uvy] for i in self.tscb.materials]
         }
 
         for i in tiles:
             os.makedirs(folder, exist_ok=True)
             os.makedirs(os.path.join(folder, "hght"), exist_ok=True)
             os.makedirs(os.path.join(folder, "mate"), exist_ok=True)
-            
-            fp = os.path.join(folder, "hght", i["name"] + ".hght")
-            with open(fp, "wb") as f:
-                f.write(self.loader.get_heightmap(i["name"]).tobytes())
-            
-            fp = os.path.join(folder, "mate", i["name"] + ".mate")
-            with open(fp, "wb") as f:
-                f.write(self.loader.get_matmap(i["name"]))
+            os.makedirs(os.path.join(folder, "water"), exist_ok=True)
+
+            if do_hght:
+                fp = os.path.join(folder, "hght", i["name"] + ".hght")
+                with open(fp, "wb") as f:
+                    f.write(self.loader.get_heightmap(i["name"]).tobytes())
+
+            if do_mate:
+                fp = os.path.join(folder, "mate", i["name"] + ".mate")
+                with open(fp, "wb") as f:
+                    f.write(self.loader.get_matmap(i["name"]))
+
+            if do_water:
+                if i["water"]:
+                    fp = os.path.join(folder, "water", i["name"] + ".water")
+                    with open(fp, "wb") as f:
+                        f.write(self.loader.get_watermap(i["name"]))
 
         with open(os.path.join(folder, "terrain.json"), "w") as f:
             json.dump(header, f)
@@ -141,11 +154,14 @@ class Terrain:
                     pg.quit()
 
 class TerrainLoader:
-    def __init__(self, tscb: Tscb, game_path: str):
+    def __init__(self, tscb: Tscb, game_path: str, update_path: str):
         self.tscb = tscb
         self.heightmaps: dict[str, HeightMapTile] = {}
         self.materialmaps: dict[str, MaterialMapTile] = {}
+        self.watermaps: dict[str, bytes] = {}
+        
         self.game_path = game_path
+        self.update_path = update_path
 
     def get_heightmap(self, name: str) -> HeightMapTile:
         if name in self.heightmaps:
@@ -166,3 +182,13 @@ class TerrainLoader:
         for i in data:
             self.materialmaps[i.removesuffix(".mate")] = data[i]
         return self.materialmaps.get(name)
+
+    def get_watermap(self, name: str) -> bytes:
+        if name in self.watermaps:
+            return self.watermaps[name]
+
+        parent_name = f"{((int(name, 16) // 4) * 4):X}"
+        data = decode_water(os.path.join(self.update_path, "content", "Terrain", "A", "MainField", parent_name + ".water.extm.sstera"))
+        for i in data:
+            self.watermaps[i.removesuffix(".water.extm")] = data[i]
+        return self.watermaps.get(name)

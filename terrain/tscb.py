@@ -46,6 +46,22 @@ class Tile(DataclassMixin):
     )
     extra_info: list[int] = csfield(cs.Array(cs.this.n_extra_info, U32))
 
+    def has_water(self) -> bool:
+        if self.n_extra_info == 8:
+            return True
+            # return self.extra_info == [3, 1, 1, 0, 3, 0, 1, 0] or self.extra_info == [3, 0, 1, 0, 3, 1, 1, 0]
+        elif self.n_extra_info == 4:
+            return self.extra_info == [3, 1, 1, 0]
+        return False
+
+    def has_grass(self) -> bool:
+        if self.n_extra_info == 8:
+            return True
+            # return self.extra_info == [3, 1, 1, 0, 3, 0, 1, 0] or self.extra_info == [3, 0, 1, 0, 3, 1, 1, 0]
+        elif self.n_extra_info == 4:
+            return self.extra_info == [3, 0, 1, 0]
+        return False
+
     def get_parent_name(self) -> str:
         return f"{((int(self.name, 16) // 4) * 4):X}"
 
