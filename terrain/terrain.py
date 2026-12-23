@@ -79,12 +79,11 @@ class Terrain:
             json.dump(header, f)
 
 
-    def visualize(self, texture_lod=2, heightmap_or_material: bool = False, visible_lod_bounds = [0,1,2,3,4,5,6,7,8]):
+    def visualize(self, resolution=1000, texture_lod=2, heightmap_or_material: bool = False, visible_lod_bounds = [0,1,2,3,4,5,6,7,8]):
         import pygame as pg
-        RES = 1400
 
         pg.init()
-        screen = pg.display.set_mode((RES, RES))
+        screen = pg.display.set_mode((resolution, resolution))
         running = True
 
         screen.fill((255,255,255))
@@ -123,7 +122,7 @@ class Terrain:
                 256
             )
             surf.blit(colored, rect)
-        surf_scaled = pg.transform.smoothscale(surf, (RES,RES))
+        surf_scaled = pg.transform.smoothscale(surf, (resolution,resolution))
         screen.blit(surf_scaled, (0,0,w,h))
 
         for i in sorted(self.tscb.tile_arr, key=lambda tile: -tile.scale):
@@ -132,7 +131,7 @@ class Terrain:
                 continue
             x,y,w,h = i.get_uv_normalized_rect()
             border = 9-SCALE2LEVEL[i.scale]
-            pg.draw.rect(screen, LOD_LEVEL_COLORS[SCALE2LEVEL[i.scale]], pg.Rect(x*RES,y*RES,w*RES,h*RES), border)
+            pg.draw.rect(screen, LOD_LEVEL_COLORS[SCALE2LEVEL[i.scale]], pg.Rect(x*resolution,y*resolution,w*resolution,h*resolution), border)
 
         
         while running:
