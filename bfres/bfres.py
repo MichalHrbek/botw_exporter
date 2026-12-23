@@ -79,54 +79,55 @@ class Bfres:
 
             stream.seek(0x20 + file_type*4 + self.header.file_offsets[file_type])
             g = IndexGroupParser.parse_stream(stream)
-
-            for entry in g.entries:
-                if entry.data and entry.data.file_name == "MaterialAlb":
-                    width, height, depth = entry.data.width, entry.data.height, entry.data.depth
-                    fmt = TEXTURE_FORMATS[entry.data.format]
-                    blocks_x = max(1, (width + 3) // 4)
-                    blocks_y = max(1, (height + 3) // 4)
-                    slice_size = blocks_x * blocks_y * fmt.block_size
-                    self.textures[entry.data.file_name] = []
-                    bpp = surfaceGetBitsPerPixel(entry.data.format)
-
-                    for z in range(depth):
-                        deswizzled = deswizzle(
-                            width,
-                            height,
-                            depth,
-                            entry.data.format,
-                            entry.data.aa_mode,
-                            entry.data.usage,
-                            entry.data.tile_mode,
-                            entry.data.swizzle,
-                            entry.data.pitch,
-                            bpp,
-                            z,
-                            0,
-                            entry.data.texture_data
-                        )
-                        raw = fmt.decoder(deswizzled[:slice_size], width, height)
-                        raw_bgra = np.frombuffer(raw, dtype=np.uint8).reshape((width, height, 4))
-                        raw_rgba = raw_bgra[..., [2, 1, 0, 3]]
-                        decoded_rgba = np.empty_like(raw_rgba)
-                        for target_ch, src in enumerate(entry.data.component_selector):
-                            if src in (0, 1, 2, 3):
-                                decoded_rgba[..., target_ch] = raw_rgba[..., src]
-                            elif src == 4:
-                                decoded_rgba[..., target_ch] = 0
-                            elif src == 5:
-                                decoded_rgba[..., target_ch] = 255
-
-                        self.textures[entry.data.file_name].append(decoded_rgba)
-
             self.index_groups.append(g)
+    
+    def decode_texture(self, tex_name: str) -> dict[str, list[np.ndarray]]:
+        for entry in self.index_groups[1].entries:
+            if entry.data and entry.data.file_name == tex_name:
+                width, height, depth = entry.data.width, entry.data.height, entry.data.depth
+                fmt = TEXTURE_FORMATS[entry.data.format]
+                blocks_x = max(1, (width + 3) // 4)
+                blocks_y = max(1, (height + 3) // 4)
+                slice_size = blocks_x * blocks_y * fmt.block_size
+                self.textures[entry.data.file_name] = []
+                bpp = surfaceGetBitsPerPixel(entry.data.format)
 
-    def export(self, path: str) -> None:
+                for z in range(depth):
+                    deswizzled = deswizzle(
+                        width,
+                        height,
+                        depth,
+                        entry.data.format,
+                        entry.data.aa_mode,
+                        entry.data.usage,
+                        entry.data.tile_mode,
+                        entry.data.swizzle,
+                        entry.data.pitch,
+                        bpp,
+                        z,
+                        0,
+                        entry.data.texture_data
+                    )
+                    raw = fmt.decoder(deswizzled[:slice_size], width, height)
+                    raw_bgra = np.frombuffer(raw, dtype=np.uint8).reshape((width, height, 4))
+                    raw_rgba = raw_bgra[..., [2, 1, 0, 3]]
+                    decoded_rgba = np.empty_like(raw_rgba)
+                    for target_ch, src in enumerate(entry.data.component_selector):
+                        if src in (0, 1, 2, 3):
+                            decoded_rgba[..., target_ch] = raw_rgba[..., src]
+                        elif src == 4:
+                            decoded_rgba[..., target_ch] = 0
+                        elif src == 5:
+                            decoded_rgba[..., target_ch] = 255
+
+                    self.textures[entry.data.file_name].append(decoded_rgba)
+
+        return self.textures[tex_name]
+
+    def export(self, path: str, tex_name: str) -> None:
         os.makedirs(path, exist_ok=True)
-        for name, textures in self.textures.items():
-            for i, tex in enumerate(textures):
-                Image.fromarray(tex, mode="RGBA").save(os.path.join(path, name + f"-{i}.png"))
+        for i, tex in enumerate(self.decode_texture(tex_name)):
+            Image.fromarray(tex, mode="RGBA").save(os.path.join(path, tex_name + f"-{i}.png"))
 
 def decode_bfres(path: str) -> Bfres:
     with open(path, "rb") as f:

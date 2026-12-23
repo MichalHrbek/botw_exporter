@@ -10,9 +10,12 @@ UPDATE_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the W
 terrain = Terrain(GAME_DIRECTORY, UPDATE_DIRECTORY)
 terrain.visualize()
 
-print("Decoding textures")
 bfres = decode_bfres(os.path.join(GAME_DIRECTORY, "content", "Model", "Terrain.Tex1.sbfres"))
 
-print("Exporting")
+print("Exporting hght, mate, water")
 terrain.export("export/", [0,1,2,3,4,5,6,7,8])
-bfres.export("export/textures/")
+
+for name in [i.name for i in bfres.index_groups[1].entries if i.name]:
+    print("Exporting texture:", name)
+    bfres.export("export/textures/", name)
+
