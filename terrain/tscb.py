@@ -1,38 +1,50 @@
-import struct, ctypes
-from terrain.byte_utils import cstring
+import dataclasses
+import construct as cs
+from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_noinit, csfield_const, Array
 
-class MatInfo(ctypes.BigEndianStructure):
-    _pack_ = 1
-    _fields_ = [
-        ('mat_index', ctypes.c_uint32),
-        ('uvx', ctypes.c_float),
-        ('uvy', ctypes.c_float),
-        ('unknown_1', ctypes.c_float),
-        ('unknown_2', ctypes.c_float),
-    ]
+U8 = cs.Int8ub
+U16 = cs.Int16ub
+U32 = cs.Int32ub
+S32 = cs.Int32sb
+F32 = cs.Float32b
 
-class Tile(ctypes.BigEndianStructure):
-    _pack_ = 1
-    _fields_ = [
-        ('x', ctypes.c_float),
-        ('z', ctypes.c_float),
-        ('scale', ctypes.c_float),
-        ('min_terrain_height', ctypes.c_float),
-        ('max_terrain_height', ctypes.c_float),
-        ('min_water_height', ctypes.c_float),
-        ('max_water_height', ctypes.c_float),
-        ('unknown_1', ctypes.c_uint32),
-        ('file_base', ctypes.c_uint32),
-        ('unknown_2', ctypes.c_uint32),
-        ('unknown_3', ctypes.c_uint32),
-        ('ref_extra', ctypes.c_uint32),
-    ]
+@dataclasses.dataclass
+class MatInfo(DataclassMixin):
+    mat_index: int = csfield(U32)
+    uvx: float = csfield(F32)
+    uvy: float = csfield(F32)
+    unknown_1: float = csfield(F32)
+    unknown_2: float = csfield(F32)
 
-    @classmethod
-    def from_buffer_full(cls, buf: bytes, base: int, z):
-        obj = cls.from_buffer_copy(buf[base:base+48])
-        obj.name = cstring(buf, base+obj.file_base+32).decode()
-        return obj
+
+@dataclasses.dataclass
+class Tile(DataclassMixin):
+    _base: int = csfield_noinit(cs.Tell)
+    x: float = csfield(F32)
+    z: float = csfield(F32)
+    scale: float = csfield(F32)
+    min_terrain_height: float = csfield(F32)
+    max_terrain_height: float = csfield(F32)
+    min_water_height: float = csfield(F32)
+    max_water_height: float = csfield(F32)
+    unknown_1: int = csfield(U32)
+    file_name_offset: int = csfield(U32)
+    name: str = csfield(cs.Pointer(cs.this._base + 32 + cs.this.file_name_offset, cs.CString("utf8")))
+    unknown_2: int = csfield(U32)
+    unknown_3: int = csfield(U32)
+    ref_extra: int = csfield(U32)
+
+    n_extra_info: list[int] = csfield(
+        cs.IfThenElse(cs.this.ref_extra, U32, cs.Computed(0))
+    )
+
+    unknown_4: int | None = csfield_noinit(
+        cs.If(
+            cs.this.n_extra_info == 8,
+            cs.Const(20, U32)
+        )
+    )
+    extra_info: list[int] = csfield(cs.Array(cs.this.n_extra_info, U32))
 
     def get_parent_name(self) -> str:
         return f"{((int(self.name, 16) // 4) * 4):X}"
@@ -94,71 +106,61 @@ EXTRA_FLAGS = {
     (3, 0, 1, 0, 3, 1, 1, 0): (True, True),
 }
 
-class Tscb:
-    def __init__(self, data: bytes):
-        # TSCB Header
+@dataclasses.dataclass
+class Tscb(DataclassMixin):
+    magic: bytes = csfield_const(cs.Bytes(4), b"TSCB")
+    version: int = csfield(U32)
+    unknown_1: int = csfield(U32)
+    name_offset: int = csfield(U32)
+    name: str = csfield(cs.Pointer(cs.this.name_offset+0x0C, cs.CString("utf8")))
+    world_scale: float = csfield(F32)
+    max_height: float = csfield(F32)
+    n_materials: int = csfield(U32)
+    n_tiles: int = csfield(U32)
+    unknown_2: int = csfield(U32)
+    unknown_3: int = csfield(U32)
+    max_lod_size: float = csfield(F32)  # Guesses
+    n_lods: int = csfield(U32)          # Guesses
+    
+    materials_size: int = csfield(U32)
+    materials_offsets: list[int] = csfield(cs.Array(cs.this.n_materials, U32))
+    materials: list[MatInfo] = csfield(
+        cs.Array(
+            cs.this.n_materials,
+            cs.Pointer(
+                lambda ctx: 0x34 + ctx._index * 4 + ctx.materials_offsets[ctx._index],
+                DataclassStruct(MatInfo),
+            ),
+        )
+    )
 
-        magic            = data[0x00:0x04]
-        version          = data[0x04:0x08]
+    _seek: int = csfield_noinit(cs.Seek(lambda ctx: 0x30 + ctx.materials_size))
 
-        assert magic == b"TSCB"
-        assert version == b'\x0a\x00\x00\x00'
-
-        (file_base,)         = struct.unpack(">I", data[0x0c:0x10])
-        (self.world_scale,)  = struct.unpack(">f", data[0x10:0x14])
-        (self.max_height,)   = struct.unpack(">f", data[0x14:0x18])
-        (mat_info_len,)      = struct.unpack(">I", data[0x18:0x1c])
-        (tile_arr_len,) = struct.unpack(">I", data[0x1c:0x20])
-        # (self.tile_size,)    = struct.unpack(">f", data[0x28:0x2c])
-
-        # Material Information Array
-        (mat_info_size,) = struct.unpack(">I", data[0x30:0x34])
-        mat_info_offsets: list[int] = list(struct.unpack(f">{mat_info_len}I", data[0x34:0x34+4*mat_info_len]))
-        mat_info_positions = [0x34+i*4+mat_info_offsets[i] for i in range(mat_info_len)]
-
-        self.mat_info_arr = [
-            MatInfo.from_buffer_copy(data[i:i+20]) for i in mat_info_positions
-        ]
-
-        offset = mat_info_positions[-1]+20
-
-        tile_offsets: list[int] = list(struct.unpack(f">{tile_arr_len}I", data[offset:offset+4*tile_arr_len]))
-        tile_positions = [offset+i*4+tile_offsets[i] for i in range(tile_arr_len)]
-        self.tile_arr = [
-            Tile.from_buffer_full(data, i, offset) for i in tile_positions
-        ]
-        offset = tile_positions[-1]+48
-
-        self.extra_info_array: list[tuple[()] | tuple[int,int,int,int] | tuple[int,int,int,int,int,int,int,int]] = []
-
-        for i in range(tile_arr_len):
-            if not self.tile_arr[i].ref_extra:
-                self.extra_info_array.append(())
-                continue
-            base = tile_positions[i]+48
-
-            (extra_arr_len,) = struct.unpack(">I", data[base:base+4])
-            assert extra_arr_len == 4 or extra_arr_len == 8
-
-            if extra_arr_len == 4:
-                self.extra_info_array.append(struct.unpack(">4I", data[base+4:base+4+4*4]))
-            else:
-                (_always20,) = struct.unpack(">I", data[base+4:base+8])
-                assert _always20 == 20
-                self.extra_info_array.append(struct.unpack(">8I", data[base+8:base+8+8*4]))
+    tiles_offsets: list[int] = csfield(cs.Array(cs.this.n_tiles, U32))
+    tiles: list[Tile] = csfield(
+        cs.Array(
+            cs.this.n_tiles,
+            cs.Pointer(
+                lambda ctx: ctx._seek + ctx._index * 4 + ctx.tiles_offsets[ctx._index],
+                DataclassStruct(Tile),
+            ),
+        )
+    )
 
     def get_bbox(self) -> tuple[float, float, float, float]:
-        minx = min(i.x-i.scale/2.0 for i in self.tile_arr)
-        minz = min(i.z-i.scale/2.0 for i in self.tile_arr)
-        maxx = max(i.x+i.scale/2.0 for i in self.tile_arr)
-        maxz = max(i.z+i.scale/2.0 for i in self.tile_arr)
+        minx = min(i.x-i.scale/2.0 for i in self.tiles)
+        minz = min(i.z-i.scale/2.0 for i in self.tiles)
+        maxx = max(i.x+i.scale/2.0 for i in self.tiles)
+        maxz = max(i.z+i.scale/2.0 for i in self.tiles)
 
         return minx, minz, maxx, maxz
 
     def get_lod_bbox(self, lod_scale: float) -> tuple[float, float, float, float]:
-        minx = min(i.x-i.scale/2.0 for i in self.tile_arr if i.scale == lod_scale)
-        minz = min(i.z-i.scale/2.0 for i in self.tile_arr if i.scale == lod_scale)
-        maxx = max(i.x+i.scale/2.0 for i in self.tile_arr if i.scale == lod_scale)
-        maxz = max(i.z+i.scale/2.0 for i in self.tile_arr if i.scale == lod_scale)
+        minx = min(i.x-i.scale/2.0 for i in self.tiles if i.scale == lod_scale)
+        minz = min(i.z-i.scale/2.0 for i in self.tiles if i.scale == lod_scale)
+        maxx = max(i.x+i.scale/2.0 for i in self.tiles if i.scale == lod_scale)
+        maxz = max(i.z+i.scale/2.0 for i in self.tiles if i.scale == lod_scale)
 
         return minx, minz, maxx, maxz
+
+TscbParser = DataclassStruct(Tscb)

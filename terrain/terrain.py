@@ -8,8 +8,7 @@ from config import INPUT_MAT_TYPES, OUTPUT_MAT_COLORS, LOD_LEVEL_COLORS
 class Terrain:
     def __init__(self, game_path):
         self.game_path = game_path
-        with open(game_path + os.path.join("content", "Terrain", "A", "MainField.tscb"), "rb") as f:
-            self.tscb = Tscb(f.read())
+        self.tscb = TscbParser.parse_file(game_path + os.path.join("content", "Terrain", "A", "MainField.tscb"))
         self.loader = TerrainLoader(self.tscb, self.game_path)
         
     def colorize_heightmap(heightmap: np.ndarray, lowland_rgb = (41,24,0), peak_rgb = (201, 196, 181), interval: int = 10, h_min = 0.0, h_max = 800.0) -> np.ndarray:
@@ -45,7 +44,7 @@ class Terrain:
     def export(self, folder: str, lods: list[int]) -> None:
         tiles = []
         scales = set([LEVEL2SCALE[i] for i in lods])
-        for i in self.tscb.tile_arr:
+        for i in self.tscb.tiles:
             if i.scale not in scales:
                 continue
             tiles.append({
@@ -93,7 +92,7 @@ class Terrain:
         mmaps: list[tuple[Tile,MaterialMapTile]] = []
         bbox = self.tscb.get_lod_bbox(LEVEL2SCALE[texture_lod])
         
-        for i in self.tscb.tile_arr:
+        for i in self.tscb.tiles:
             if i.scale == scale:
                 hmaps.append((i, self.loader.get_heightmap(i.name)))
                 mmaps.append((i, self.loader.get_matmap(i.name)))
@@ -125,7 +124,7 @@ class Terrain:
         surf_scaled = pg.transform.smoothscale(surf, (resolution,resolution))
         screen.blit(surf_scaled, (0,0,w,h))
 
-        for i in sorted(self.tscb.tile_arr, key=lambda tile: -tile.scale):
+        for i in sorted(self.tscb.tiles, key=lambda tile: -tile.scale):
             level = SCALE2LEVEL[i.scale]
             if level not in visible_lod_bounds:
                 continue
