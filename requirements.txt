@@ -1,0 +1,4 @@
+oead
+numpy
+texture2ddecoder
+pillow
