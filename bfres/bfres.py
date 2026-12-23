@@ -15,18 +15,18 @@ F32 = cs.Float32b
 
 @dataclasses.dataclass
 class FRESHeader(DataclassMixin):
-    magic: bytes = csfield(cs.Bytes(4))                   # 0x00
-    version: int = csfield(U32)                           # 0x04
-    bom: int = csfield(U16)                               # 0x08
-    header_size: int = csfield(U16)                       # 0x0A
-    file_size: int = csfield(U32)                         # 0x0C
-    file_alignment: int = csfield(U32)                    # 0x10
-    name_offset: int = csfield(S32)                       # 0x14
-    string_table_size: int = csfield(S32)                 # 0x18
-    string_table_off: int = csfield(S32)                  # 0x1C
-    file_offsets: list[int] = csfield(Array(12, S32))     # 0x20
-    file_counts: list[int] = csfield(Array(12, U16))      # 0x50
-    user_pointer: int = csfield(U32)                      # 0x68
+    magic: bytes            = csfield(cs.Bytes(4))    # 0x00
+    version: int            = csfield(U32)            # 0x04
+    bom: int                = csfield(U16)            # 0x08
+    header_size: int        = csfield(U16)            # 0x0A
+    file_size: int          = csfield(U32)            # 0x0C
+    file_alignment: int     = csfield(U32)            # 0x10
+    name_offset: int        = csfield(S32)            # 0x14
+    string_table_size: int  = csfield(S32)            # 0x18
+    string_table_off: int   = csfield(S32)            # 0x1C
+    file_offsets: list[int] = csfield(Array(12, S32)) # 0x20
+    file_counts: list[int]  = csfield(Array(12, U16)) # 0x50
+    user_pointer: int       = csfield(U32)            # 0x68
     # 0x6C
     
     name: str = csfield(cs.Pointer(0x14 + cs.this.name_offset, cs.CString("utf8")))
@@ -35,31 +35,30 @@ FRESHeaderParser = DataclassStruct(FRESHeader)
 
 @dataclasses.dataclass
 class IndexGroupEntry(DataclassMixin):
-    search_value: int = csfield(U32) # 0x00
-    left_index: int = csfield(U16)   # 0x04
-    right_index: int = csfield(U16)  # 0x06
-    _name_base: int = csfield_noinit(cs.Tell)
-    name_offset: int = csfield(S32)  # 0x08
-    _data_base: int = csfield_noinit(cs.Tell)
-    data_offset: int = csfield(S32)  # 0x0C
+    _base: int        = csfield_noinit(cs.Tell)
+    search_value: int = csfield(U32)            # 0x00
+    left_index: int   = csfield(U16)            # 0x04
+    right_index: int  = csfield(U16)            # 0x06
+    name_offset: int  = csfield(S32)            # 0x08
+    data_offset: int  = csfield(S32)            # 0x0C
     # 0x10
 
     name: str | None = csfield(
         cs.If(
             cs.this.name_offset != 0,
-            cs.Pointer(cs.this._name_base + cs.this.name_offset, cs.CString("utf8"))
+            cs.Pointer(cs.this._base + 0x08 + cs.this.name_offset, cs.CString("utf8"))
         )
     )
 
     data: FTEXHeader | None = csfield(cs.If(
             cs.this.data_offset != 0,
-            cs.Pointer(cs.this._data_base + cs.this.data_offset, DataclassStruct(FTEXHeader))
+            cs.Pointer(cs.this._base + 0x0C + cs.this.data_offset, DataclassStruct(FTEXHeader))
         )
     )
 
 @dataclasses.dataclass
 class IndexGroup(DataclassMixin):
-    size: int = csfield(U32)      # 0x00
+    size: int      = csfield(U32) # 0x00
     n_entries: int = csfield(U32) # 0x04
     # 0x08
     entries: list[IndexGroupEntry] = csfield(cs.Array(cs.this.n_entries, DataclassStruct(IndexGroupEntry)))
