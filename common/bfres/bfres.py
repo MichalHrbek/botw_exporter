@@ -1,3 +1,4 @@
+import trimesh
 import os, dataclasses, io
 import numpy as np
 import construct as cs
@@ -6,8 +7,8 @@ from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_no
 from common.bfres.addrlib import deswizzle, surfaceGetBitsPerPixel
 from oead import yaz0
 from common.bfres.ftex import FTEXHeader, TEXTURE_FORMATS
-from common.bfres.fmdl import FMDLHeader
-from typing import TypeVar, Generic
+from common.bfres.fmdl.fmdl import FMDLHeader
+from common.bfres.index import IndexGroup, make_index_group_struct
 
 U8 = cs.Int8ub
 U16 = cs.Int16ub
@@ -33,68 +34,6 @@ class FRESHeader(DataclassMixin):
     
     name: str = csfield(cs.Pointer(0x14 + cs.this.name_offset, cs.CString("utf8")))
 
-FRESHeaderParser = DataclassStruct(FRESHeader)
-
-T = TypeVar('T')
-
-@dataclasses.dataclass
-class IndexGroupEntry[T](DataclassMixin):
-    _base: int
-    search_value: int
-    left_index: int
-    right_index: int
-    name_offset: int
-    data_offset: int
-    name: str | None
-    data: T | None
-
-@dataclasses.dataclass
-class IndexGroup[T](DataclassMixin):
-    size: int
-    n_entries: int
-    entries: list[IndexGroupEntry[T]]
-
-def make_index_group_entry_struct(data_cls: type[T]) -> DataclassStruct[IndexGroupEntry[T]]:
-    @dataclasses.dataclass
-    class _IndexGroupEntry(IndexGroupEntry[T]):
-        _base: int        = csfield_noinit(cs.Tell)
-        search_value: int = csfield(U32)            # 0x00
-        left_index: int   = csfield(U16)            # 0x04
-        right_index: int  = csfield(U16)            # 0x06
-        name_offset: int  = csfield(S32)            # 0x08
-        data_offset: int  = csfield(S32)            # 0x0C
-
-        name: str | None = csfield(
-            cs.If(
-                cs.this.name_offset != 0,
-                cs.Pointer(cs.this._base + 0x08 + cs.this.name_offset, cs.CString("utf8"))
-            )
-        )
-
-        data: T | None = csfield(
-            cs.If(
-                cs.this.data_offset != 0,
-                cs.Pointer(cs.this._base + 0x0C + cs.this.data_offset, DataclassStruct(data_cls))
-            )
-        )
-
-    return DataclassStruct(_IndexGroupEntry)  # type: ignore[return-value]
-
-
-def make_index_group_struct(data_cls: type[T]) -> DataclassStruct[IndexGroup[T]]:
-    entry_struct = make_index_group_entry_struct(data_cls)
-
-    @dataclasses.dataclass
-    class _IndexGroup(IndexGroup[T]):
-        size: int      = csfield(U32) # 0x00
-        n_entries: int = csfield(U32) # 0x04
-        entries: list[IndexGroupEntry[T]] = csfield(
-            cs.Array(cs.this.n_entries, entry_struct)
-        )
-
-    return DataclassStruct(_IndexGroup)  # type: ignore[return-value]
-
-
 GROUP_TYPES: list[None | DataclassStruct[IndexGroup]] = [
     make_index_group_struct(FMDLHeader),
     make_index_group_struct(FTEXHeader),
@@ -112,13 +51,11 @@ GROUP_TYPES: list[None | DataclassStruct[IndexGroup]] = [
 
 class Bfres:
     def __init__(self, stream: io.BytesIO):
-        self.header: FRESHeader = FRESHeaderParser.parse_stream(stream)
-        self.textures: dict[str, list[np.ndarray]] = {}
+        self.header: FRESHeader = DataclassStruct(FRESHeader).parse_stream(stream)
         assert self.header.magic == b"FRES"
 
         self.index_groups: list[IndexGroup | None] = []
         for file_type in range(12):
-            print(file_type, self.header.file_counts[file_type])
             if self.header.file_counts[file_type] == 0:
                 self.index_groups.append(None)
                 continue
@@ -130,16 +67,43 @@ class Bfres:
             else:
                 self.index_groups.append(None)
                 print("Unsupported type:", file_type)
-    
-    def decode_texture(self, tex_name: str) -> dict[str, list[np.ndarray]]:
-        for entry in self.index_groups[1].entries:
+
+    def decode_model(self, model_name: str, lod_level: int = 0) -> dict[str, trimesh.Trimesh]:
+        igroup: IndexGroup[FMDLHeader] = self.index_groups[0]
+        polygons = {}
+
+        
+        for entry in igroup.entries:
+            if not entry.data or entry.data.file_name != model_name:
+                continue
+
+            for shape in entry.data.fshp.entries:
+                if not shape.data:
+                    continue
+                
+                raw_vertices = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_p0")
+                vertices = raw_vertices[:, :3].astype(np.float32)
+
+                lod = shape.data.lods[lod_level]
+                raw_indices = lod.build_indices()
+                faces = raw_indices.astype(np.int32).reshape(-1, 3)
+                mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+                polygons[shape.name] = mesh
+
+        return polygons
+            
+
+    def decode_texture(self, tex_name: str) -> list[np.ndarray]:
+        igroup: IndexGroup[FTEXHeader] = self.index_groups[0]
+        texture: list[np.ndarray] = []
+        for entry in igroup.entries:
             if entry.data and entry.data.file_name == tex_name:
                 width, height, depth = entry.data.width, entry.data.height, entry.data.depth
                 fmt = TEXTURE_FORMATS[entry.data.format]
                 blocks_x = max(1, (width + 3) // 4)
                 blocks_y = max(1, (height + 3) // 4)
                 slice_size = blocks_x * blocks_y * fmt.block_size
-                self.textures[entry.data.file_name] = []
+                texture = []
                 bpp = surfaceGetBitsPerPixel(entry.data.format)
 
                 for z in range(depth):
@@ -170,9 +134,9 @@ class Bfres:
                         elif src == 5:
                             decoded_rgba[..., target_ch] = 255
 
-                    self.textures[entry.data.file_name].append(decoded_rgba)
+                    texture.append(decoded_rgba)
 
-        return self.textures[tex_name]
+        return texture
 
     def export(self, path: str, tex_name: str) -> None:
         os.makedirs(path, exist_ok=True)

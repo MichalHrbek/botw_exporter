@@ -3,3 +3,4 @@ numpy
 texture2ddecoder
 pillow
 construct-typing
+trimesh

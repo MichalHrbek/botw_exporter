@@ -21,3 +21,9 @@ for name in [i.name for i in bfres.index_groups[1].entries if i.name]:
 
 print("Exporting static actors")
 export_static_actors(DLC_DIRECTORY, "export/")
+
+model_bfres = decode_bfres(os.path.join(UPDATE_DIRECTORY, "content/Model/Obj_RockSnow_A-00.sbfres"))
+os.makedirs("export/models/", exist_ok=True)
+
+for (name, model) in model_bfres.decode_model("Obj_RockSetSnow_A_04").items():
+    model.export(os.path.join("export/models/", f"Obj_RockSetSnow_A_04-{name}.obj"))
