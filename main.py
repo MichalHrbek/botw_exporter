@@ -1,6 +1,6 @@
 import os
 from terrain.terrain import Terrain
-from bfres.bfres import decode_bfres
+from common.bfres.bfres import decode_bfres
 from actors.mubin import export_static_actors
 
 GAME_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [Game] [00050000101c9400]/"

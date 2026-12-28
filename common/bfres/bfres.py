@@ -3,9 +3,11 @@ import numpy as np
 import construct as cs
 from PIL import Image
 from construct_typed import DataclassMixin, DataclassStruct, csfield, csfield_noinit, Array
-from bfres.addrlib import deswizzle, surfaceGetBitsPerPixel
+from common.bfres.addrlib import deswizzle, surfaceGetBitsPerPixel
 from oead import yaz0
-from bfres.ftex import FTEXHeader, TEXTURE_FORMATS
+from common.bfres.ftex import FTEXHeader, TEXTURE_FORMATS
+from common.bfres.fmdl import FMDLHeader
+from typing import TypeVar, Generic
 
 U8 = cs.Int8ub
 U16 = cs.Int16ub
@@ -33,37 +35,80 @@ class FRESHeader(DataclassMixin):
 
 FRESHeaderParser = DataclassStruct(FRESHeader)
 
-@dataclasses.dataclass
-class IndexGroupEntry(DataclassMixin):
-    _base: int        = csfield_noinit(cs.Tell)
-    search_value: int = csfield(U32)            # 0x00
-    left_index: int   = csfield(U16)            # 0x04
-    right_index: int  = csfield(U16)            # 0x06
-    name_offset: int  = csfield(S32)            # 0x08
-    data_offset: int  = csfield(S32)            # 0x0C
-    # 0x10
-
-    name: str | None = csfield(
-        cs.If(
-            cs.this.name_offset != 0,
-            cs.Pointer(cs.this._base + 0x08 + cs.this.name_offset, cs.CString("utf8"))
-        )
-    )
-
-    data: FTEXHeader | None = csfield(cs.If(
-            cs.this.data_offset != 0,
-            cs.Pointer(cs.this._base + 0x0C + cs.this.data_offset, DataclassStruct(FTEXHeader))
-        )
-    )
+T = TypeVar('T')
 
 @dataclasses.dataclass
-class IndexGroup(DataclassMixin):
-    size: int      = csfield(U32) # 0x00
-    n_entries: int = csfield(U32) # 0x04
-    # 0x08
-    entries: list[IndexGroupEntry] = csfield(cs.Array(cs.this.n_entries, DataclassStruct(IndexGroupEntry)))
+class IndexGroupEntry[T](DataclassMixin):
+    _base: int
+    search_value: int
+    left_index: int
+    right_index: int
+    name_offset: int
+    data_offset: int
+    name: str | None
+    data: T | None
 
-IndexGroupParser = DataclassStruct(IndexGroup)
+@dataclasses.dataclass
+class IndexGroup[T](DataclassMixin):
+    size: int
+    n_entries: int
+    entries: list[IndexGroupEntry[T]]
+
+def make_index_group_entry_struct(data_cls: type[T]) -> DataclassStruct[IndexGroupEntry[T]]:
+    @dataclasses.dataclass
+    class _IndexGroupEntry(IndexGroupEntry[T]):
+        _base: int        = csfield_noinit(cs.Tell)
+        search_value: int = csfield(U32)            # 0x00
+        left_index: int   = csfield(U16)            # 0x04
+        right_index: int  = csfield(U16)            # 0x06
+        name_offset: int  = csfield(S32)            # 0x08
+        data_offset: int  = csfield(S32)            # 0x0C
+
+        name: str | None = csfield(
+            cs.If(
+                cs.this.name_offset != 0,
+                cs.Pointer(cs.this._base + 0x08 + cs.this.name_offset, cs.CString("utf8"))
+            )
+        )
+
+        data: T | None = csfield(
+            cs.If(
+                cs.this.data_offset != 0,
+                cs.Pointer(cs.this._base + 0x0C + cs.this.data_offset, DataclassStruct(data_cls))
+            )
+        )
+
+    return DataclassStruct(_IndexGroupEntry)  # type: ignore[return-value]
+
+
+def make_index_group_struct(data_cls: type[T]) -> DataclassStruct[IndexGroup[T]]:
+    entry_struct = make_index_group_entry_struct(data_cls)
+
+    @dataclasses.dataclass
+    class _IndexGroup(IndexGroup[T]):
+        size: int      = csfield(U32) # 0x00
+        n_entries: int = csfield(U32) # 0x04
+        entries: list[IndexGroupEntry[T]] = csfield(
+            cs.Array(cs.this.n_entries, entry_struct)
+        )
+
+    return DataclassStruct(_IndexGroup)  # type: ignore[return-value]
+
+
+GROUP_TYPES: list[None | DataclassStruct[IndexGroup]] = [
+    make_index_group_struct(FMDLHeader),
+    make_index_group_struct(FTEXHeader),
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+]
 
 class Bfres:
     def __init__(self, stream: io.BytesIO):
@@ -73,13 +118,18 @@ class Bfres:
 
         self.index_groups: list[IndexGroup | None] = []
         for file_type in range(12):
+            print(file_type, self.header.file_counts[file_type])
             if self.header.file_counts[file_type] == 0:
                 self.index_groups.append(None)
                 continue
 
             stream.seek(0x20 + file_type*4 + self.header.file_offsets[file_type])
-            g = IndexGroupParser.parse_stream(stream)
-            self.index_groups.append(g)
+            if GROUP_TYPES[file_type]:
+                g = GROUP_TYPES[file_type].parse_stream(stream)
+                self.index_groups.append(g)
+            else:
+                self.index_groups.append(None)
+                print("Unsupported type:", file_type)
     
     def decode_texture(self, tex_name: str) -> dict[str, list[np.ndarray]]:
         for entry in self.index_groups[1].entries:
