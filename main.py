@@ -1,11 +1,11 @@
 import os
 from terrain.terrain import Terrain
 from bfres.bfres import decode_bfres
+from actors.mubin import export_static_actors
 
 GAME_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [Game] [00050000101c9400]/"
 UPDATE_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [Update] [0005000e101c9400]/"
-# If your base game and update are combined
-# UPDATE_DIRECTORY = GAME_DIRECTORY
+DLC_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [DLC] [0005000c101c9400]/"
 
 terrain = Terrain(GAME_DIRECTORY, UPDATE_DIRECTORY)
 terrain.visualize()
@@ -19,3 +19,5 @@ for name in [i.name for i in bfres.index_groups[1].entries if i.name]:
     print("Exporting texture:", name)
     bfres.export("export/textures/", name)
 
+print("Exporting static actors")
+export_static_actors(DLC_DIRECTORY, "export/")
