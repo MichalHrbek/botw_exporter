@@ -4,7 +4,10 @@ from common.bfres.bfres import Bfres
 from actors.util import export_static_actors_with_models
 from fs.loader import FSLoader
 
-logging.basicConfig(level=logging.ERROR)
+logging.basicConfig(
+    level=logging.ERROR,
+    format="[%(levelname)s] %(name)s: %(message)s"
+)
 
 GAME_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [Game] [00050000101c9400]/"
 UPDATE_DIRECTORY = "../../bin/roms/wiiu/botw/The Legend of Zelda Breath of the Wild [Update] [0005000e101c9400]/"
