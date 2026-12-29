@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from common.byml import BymlDataclass
 from typing import Any, Optional
-
+from bisect import bisect_left
+import zlib
 
 @dataclass
 class ActorInfoEntry(BymlDataclass):
@@ -57,6 +58,21 @@ class ActorInfo(BymlDataclass):
     Actors: list[ActorInfoEntry]
     Hashes: list[int]
 
-# raw_sbyml = Path(base_path, "content/Actor/ActorInfo.product.sbyml").read_bytes()
-# decompressed = yaz0.decompress(raw_sbyml)
-# actor_info = ActorInfo.from_bytes(decompressed)
+    def find_by_name(self, name: str) -> ActorInfoEntry | None:
+        target_hash = zlib.crc32(name.encode("utf-8")) & 0xFFFFFFFF
+
+        index = bisect_left(self.Hashes, target_hash)
+
+        if index < len(self.Hashes) and self.Hashes[index] == target_hash:
+            return self.Actors[index]
+
+        return None
+
+    def as_clean_dict(self) -> dict:
+        return {
+            "Actors": [_clean_dict(i) for i in self.Actors],
+            "Hashes": self.Hashes
+        }
+
+def _clean_dict(obj):
+    return {k: v for k, v in vars(obj).items() if v is not None}

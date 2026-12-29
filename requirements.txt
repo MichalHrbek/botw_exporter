@@ -4,3 +4,5 @@ texture2ddecoder
 pillow
 construct-typing
 trimesh
+tqdm
+pydantic
