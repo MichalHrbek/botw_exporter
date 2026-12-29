@@ -106,11 +106,16 @@ class Bfres:
         return None            
 
     def decode_texture(self, tex_name: str) -> list[np.ndarray]:
-        igroup: IndexGroup[FTEXHeader] = self.index_groups[0]
+        igroup: IndexGroup[FTEXHeader] = self.index_groups[1]
         texture: list[np.ndarray] = []
         for entry in igroup.entries:
             if entry.data and entry.data.file_name == tex_name:
                 width, height, depth = entry.data.width, entry.data.height, entry.data.depth
+                
+                if entry.data.format not in TEXTURE_FORMATS:
+                    logger.error("Mode %i not supported, skipping texture %s", entry.data.format, tex_name)
+                    return []
+                
                 fmt = TEXTURE_FORMATS[entry.data.format]
                 blocks_x = max(1, (width + 3) // 4)
                 blocks_y = max(1, (height + 3) // 4)
