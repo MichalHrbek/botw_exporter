@@ -92,7 +92,11 @@ class Terrain:
 
 
     def visualize(self, resolution=1000, texture_lod=2, heightmap_or_material: bool = False, visible_lod_bounds = [0,1,2,3,4,5,6,7,8]):
-        import pygame as pg
+        try:
+            import pygame as pg
+        except ImportError as e:
+            print("Visualization requires pygame", e)
+            return
 
         pg.init()
         screen = pg.display.set_mode((resolution, resolution))
