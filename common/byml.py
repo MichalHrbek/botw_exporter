@@ -54,11 +54,36 @@ class BymlDataclass:
         args = get_args(expected_type)
 
         # Optional[X] / X | None (and general Unions)
+        # NOTE: AHHHHHHHHHHH
         if origin is Union or str(origin) == "types.UnionType":
             non_none_args = [a for a in args if a is not type(None)]
             if len(non_none_args) == 1:
                 return cls._coerce_value(value, non_none_args[0])
-            return cls._unwrap_oead(value)
+
+            # BYML array -> list / tuple option in union
+            if isinstance(value, (oead.byml.Array, list, tuple)):
+                for candidate in non_none_args:
+                    c_origin = get_origin(candidate) or candidate
+                    if c_origin in (tuple, list):
+                        return cls._coerce_value(value, candidate)
+
+            # BYML hash -> dict / nested BymlDataclass option in union
+            if isinstance(value, (oead.byml.Hash, dict)):
+                for candidate in non_none_args:
+                    c_origin = get_origin(candidate) or candidate
+                    if c_origin is dict or (
+                        isinstance(candidate, type)
+                        and issubclass(candidate, BymlDataclass)
+                    ):
+                        return cls._coerce_value(value, candidate)
+
+            # primitives (float, int, str, bool, bytes)
+            unwrapped = cls._unwrap_oead(value)
+            for candidate in non_none_args:
+                if isinstance(candidate, type) and isinstance(unwrapped, candidate):
+                    return unwrapped
+
+            return unwrapped
 
         # nested BymlDataclass
         if isinstance(expected_type, type) and issubclass(expected_type, BymlDataclass):
@@ -75,6 +100,13 @@ class BymlDataclass:
             return {
                 str(k): cls._coerce_value(v, val_type) for k, v in value.items()
             }
+
+        # tuple[A, B, C]
+        if origin is tuple:
+            return tuple(
+                cls._coerce_value(item, item_type)
+                for item, item_type in zip(value, args)
+            )
 
         # Any
         if expected_type is Any:

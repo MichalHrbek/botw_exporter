@@ -70,8 +70,7 @@ class ActorInfo(BymlDataclass):
 
     def as_clean_dict(self) -> dict:
         return {
-            "Actors": [_clean_dict(i) for i in self.Actors],
-            "Hashes": self.Hashes
+            i.name: _clean_dict(i) for i in self.Actors
         }
 
 def _clean_dict(obj):
