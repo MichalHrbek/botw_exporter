@@ -53,13 +53,15 @@ def export_static_actors_with_models(loader: FSLoader, export_path: str) -> None
     with open(Path(export_path, "props.json"), "w") as f:
         json.dump({i: asdict(j) for i,j in actors_by_area.items()}, f)
 
-    actor_names: set[ActorInstance] = set()
+    actor_names: set[str] = set()
     for i in actors_by_area.values():
         for j in i.Objs:
             actor_names.add(j.UnitConfigName)
 
     decompressed = yaz0.decompress(loader.find_exact("content/Actor/ActorInfo.product.sbyml").read_bytes())
-    actor_info = ActorInfo.from_bytes(decompressed)    
+    actor_info = ActorInfo.from_bytes(decompressed)
+    cache: dict[tuple[str, str | None], str | None] = {}
+    logger.setLevel(logging.WARNING)
 
     for i in tqdm(actor_names):
         info = actor_info.find_by_name(i)
@@ -68,16 +70,22 @@ def export_static_actors_with_models(loader: FSLoader, export_path: str) -> None
             if not info.bfres:
                 continue
 
+            cache_key = (info.bfres, info.mainModel)
+            if cache_key in cache:
+                info.mainModel = cache[cache_key]
+                continue
+
             bfres_files = find_bfres(loader, info.bfres)
             if not bfres_files:
                 logger.warning("BFRES not found: %s, %s", info.bfres, info.mainModel) # Theese files have a .sbitemico present
+                info.mainModel = None
+                cache[cache_key] = None
                 continue
 
             for file in bfres_files:
                 model_bfres = Bfres.from_path(file)
 
                 if info.mainModel is None:
-                    # Model name is not specified if it is the only model contained in the bfres
                     contents = model_bfres.list_models()
                     assert len(contents) == 1
                     info.mainModel = contents[0]
@@ -86,17 +94,22 @@ def export_static_actors_with_models(loader: FSLoader, export_path: str) -> None
 
                 if scene is not None:
                     break
-            
             else:
                 logger.warning("Model not found in bfres: %s, %s, %s", bfres_files, info.bfres, info.mainModel)
+                info.mainModel = None
+                cache[cache_key] = None
                 continue
 
             if scene.is_empty:
                 logger.warning("Scene empty: %s, %s, %s", bfres_files, info.bfres, info.mainModel)
+                info.mainModel = None
+                cache[cache_key] = None
                 continue
 
+            cache[cache_key] = info.mainModel
+
             scene.export(os.path.join("export/models/", f"{info.mainModel}.glb"))
-            # TODO: Names might not be unique + multiple actor configs might have the same model
+            # TODO: Names might not be unique
 
         else:
             logger.warning("No ActorInfo for: %s", i)
