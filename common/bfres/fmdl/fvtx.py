@@ -102,19 +102,21 @@ class FVTXHeader(DataclassMixin):
             offset = attr.buffer_offset
 
             spec = GX2_STANDARD_FORMATS.get(fmt)
-            
-            if spec is None:
-                raise NotImplementedError(f"Unsupported GX2AttribFormat: {fmt:#x}")
-            
-            dtype_str, count, mode = spec
-            dt = np.dtype(dtype_str)
-            attr_size = dt.itemsize * count
+            if spec is not None:
+                dtype_str, count, mode = spec
+                dt = np.dtype(dtype_str)
+                attr_size = dt.itemsize * count
+            else:
+                attr_size = 1 if fmt == 0x0001 else 4  # 4_4 vs 10_10_10_2 / 10_11_11
 
+            # interleaved
             arr = np.frombuffer(
                 buffer.buffer, dtype=np.uint8, count=self.vertex_count * stride
             ).reshape(self.vertex_count, stride)
             raw = np.ascontiguousarray(arr[:, offset : offset + attr_size])
 
+            if spec is None:
+                return _decode_packed(raw, fmt)
 
             data = raw.view(dt).reshape(self.vertex_count, count)
 
@@ -217,3 +219,49 @@ GX2_STANDARD_FORMATS: dict[int, tuple[str, int, str]] = {
     0x0312: (">i4", 4, "raw"),       # 32_32_32_32_SINT
     0x0813: (">f4", 4, "raw"),       # 32_32_32_32_FLOAT
 }
+
+def _sign_extend(vals: np.ndarray, bits: int) -> np.ndarray:
+    sign_bit = 1 << (bits - 1)
+    return ((vals ^ sign_bit) - sign_bit).astype(np.int32)
+
+
+def _decode_packed(raw: np.ndarray, fmt: int) -> np.ndarray:
+    # 4_4_UNORM (1 byte)
+    if fmt == 0x0001:
+        b = raw.reshape(-1)
+        x = (b & 0x0F).astype(np.float32) / 15.0
+        y = ((b >> 4) & 0x0F).astype(np.float32) / 15.0
+        return np.stack([x, y], axis=-1)
+
+    # 10_10_10_2 variants (4 bytes, be uint32)
+    if fmt in (0x000B, 0x010B, 0x020B, 0x030B):
+        words = np.ascontiguousarray(raw).view(">u4").reshape(-1)
+        x = words & 0x3FF
+        y = (words >> 10) & 0x3FF
+        z = (words >> 20) & 0x3FF
+        w = (words >> 30) & 0x3
+
+        if fmt == 0x000B:  # UNORM
+            return np.stack([
+                x.astype(np.float32) / 1023.0,
+                y.astype(np.float32) / 1023.0,
+                z.astype(np.float32) / 1023.0,
+                w.astype(np.float32) / 3.0,
+            ], axis=-1)
+        if fmt == 0x010B:  # UINT
+            return np.stack([x, y, z, w], axis=-1).astype(np.uint32)
+        if fmt == 0x020B:  # SNORM ("2" part is UNORM per GX2 header)
+            sx = np.maximum(_sign_extend(x, 10).astype(np.float32) / 511.0, -1.0)
+            sy = np.maximum(_sign_extend(y, 10).astype(np.float32) / 511.0, -1.0)
+            sz = np.maximum(_sign_extend(z, 10).astype(np.float32) / 511.0, -1.0)
+            uw = w.astype(np.float32) / 3.0
+            return np.stack([sx, sy, sz, uw], axis=-1)
+        if fmt == 0x030B:  # SINT
+            return np.stack([
+                _sign_extend(x, 10),
+                _sign_extend(y, 10),
+                _sign_extend(z, 10),
+                _sign_extend(w, 2),
+            ], axis=-1)
+
+    raise NotImplementedError(f"Unsupported GX2AttribFormat: {fmt:#x}")

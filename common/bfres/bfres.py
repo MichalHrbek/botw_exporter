@@ -74,6 +74,10 @@ class Bfres:
     def list_models(self) -> list[str]:
         igroup: IndexGroup[FMDLHeader] = self.index_groups[0]
         return [i.name for i in igroup.entries if i.name]
+
+    def list_textures(self) -> list[str]:
+        igroup: IndexGroup[FTEXHeader] = self.index_groups[1]
+        return [i.name for i in igroup.entries if i.name]
     
     def decode_model(self, model_name: str, lod_level: int = 0) -> trimesh.Scene | None:
         igroup: IndexGroup[FMDLHeader] = self.index_groups[0]
@@ -94,16 +98,26 @@ class Bfres:
                     continue
                 
                 raw_vertices = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_p0")
+                raw_normals = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_n0")
+                raw_uvs = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_u0")
+                
                 vertices = raw_vertices[:, :3].astype(np.float32)
+                normals = raw_normals[:, :3].astype(np.float32)
 
                 lod = shape.data.lods[lod_level]
                 raw_indices = lod.build_indices()
                 faces = raw_indices.astype(np.int32).reshape(-1, 3)
-                mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+                mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals, process=False)
+                
+                if raw_uvs is not None:
+                    uvs = raw_uvs[:, :2].astype(np.float32)
+                    material = trimesh.visual.material.PBRMaterial()
+                    mesh.visual = trimesh.visual.TextureVisuals(uv=uvs, material=material)
+
                 scene.add_geometry(mesh)
             return scene
 
-        return None            
+        return None
 
     def decode_texture(self, tex_name: str) -> list[np.ndarray]:
         igroup: IndexGroup[FTEXHeader] = self.index_groups[1]
@@ -155,7 +169,7 @@ class Bfres:
 
         return texture
 
-    def export(self, path: str, tex_name: str) -> None:
+    def export_texture(self, path: str, tex_name: str) -> None:
         os.makedirs(path, exist_ok=True)
         for i, tex in enumerate(self.decode_texture(tex_name)):
             Image.fromarray(tex, mode="RGBA").save(os.path.join(path, tex_name + f"-{i}.png"))
