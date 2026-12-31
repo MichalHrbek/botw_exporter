@@ -8,6 +8,8 @@ from pathlib import Path
 from common.bfres.bfres import Bfres
 from fs.loader import FSLoader
 from tqdm import tqdm
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from collections import defaultdict
 
 import logging
 logger = logging.getLogger(__name__)
@@ -29,11 +31,12 @@ def export_static_actors(dlc_path: str, export_path: str) -> None:
     with open(Path(export_path, "props.json"), "w") as f:
         json.dump(data, f)
 
-def find_bfres(loader: FSLoader, model_name: str) -> list[Path]:
+def find_bfres(loader: FSLoader, model_name: str) -> tuple[Path | None, list[Path]]:
     base = Path("content/Model/")
+    tex_p = loader.find_exact(base / (model_name + ".Tex1.sbfres"))
     
     if p := loader.find_exact(base / (model_name + ".sbfres")):
-        return [p]
+        return tex_p, [p]
 
     files = []
     for part in range(100):
@@ -41,17 +44,53 @@ def find_bfres(loader: FSLoader, model_name: str) -> list[Path]:
             files.append(p)
         elif part:
             # TODO: figure out why some multipart files start at 00 and others at 01
-            return files
+            return tex_p, files
     
-    return files
+    return tex_p, files
 
-def export_static_actors_with_models(loader: FSLoader, export_path: str) -> None:
+def export_model_by_name(bfres_name: str, main_model: str | None, loader: FSLoader, export_path: str) -> tuple[tuple[str, str | None], str | None, str | None]:
+    # -> (cache_key, resolved_main_model, warning_message)
+    cache_key = (bfres_name, main_model)
+
+    texture_file, bfres_files = find_bfres(loader, bfres_name)
+    texture_bfres = Bfres.from_path(texture_file) if texture_file else None
+
+    if not bfres_files:
+        return cache_key, None, f"BFRES not found: {bfres_name}, {main_model}"
+
+    scene = None
+    resolved_model = main_model
+
+    for file in bfres_files:
+        model_bfres = Bfres.from_path(file)
+
+        if resolved_model is None:
+            contents = model_bfres.list_models()
+            assert len(contents) == 1
+            resolved_model = contents[0]
+
+        scene = model_bfres.decode_model(resolved_model, 0, texture_bfres)
+        if scene is not None:
+            break
+    else:
+        return cache_key, None, f"Model not found in bfres: {bfres_files}, {bfres_name}, {resolved_model}"
+
+    if scene.is_empty:
+        return cache_key, None, f"Scene empty: {bfres_files}, {bfres_name}, {resolved_model}"
+
+    scene.export(os.path.join(export_path, f"{resolved_model}.glb"))
+    return cache_key, resolved_model, None
+
+
+def export_static_actors_with_models(loader: FSLoader, export_path: str, max_workers: int | None = None) -> None:
     os.makedirs(export_path, exist_ok=True)
-    os.makedirs(Path(export_path, "models/"), exist_ok=True)
+    export_models_dir = os.path.join(export_path, "models")
+    os.makedirs(export_models_dir, exist_ok=True)
+
     actors_by_area = parse_static_actors(loader)
 
     with open(Path(export_path, "props.json"), "w") as f:
-        json.dump({i: asdict(j) for i,j in actors_by_area.items()}, f)
+        json.dump({i: asdict(j) for i, j in actors_by_area.items()}, f)
 
     actor_names: set[str] = set()
     for i in actors_by_area.values():
@@ -60,59 +99,30 @@ def export_static_actors_with_models(loader: FSLoader, export_path: str) -> None
 
     decompressed = yaz0.decompress(loader.find_exact("content/Actor/ActorInfo.product.sbyml").read_bytes())
     actor_info = ActorInfo.from_bytes(decompressed)
-    cache: dict[tuple[str, str | None], str | None] = {}
     logger.setLevel(logging.WARNING)
 
-    for i in tqdm(actor_names):
-        info = actor_info.find_by_name(i)
+    # Group actors by (bfres, mainModel) so each unique model is only decoded once
+    groups: dict[tuple[str, str | None], list] = defaultdict(list)
+    for name in actor_names:
+        info = actor_info.find_by_name(name)
+        if not info:
+            logger.warning("No ActorInfo for: %s", name)
+            continue
+        if not info.bfres:
+            continue
+        groups[(info.bfres, info.mainModel)].append(info)
 
-        if info:
-            if not info.bfres:
-                continue
-
-            cache_key = (info.bfres, info.mainModel)
-            if cache_key in cache:
-                info.mainModel = cache[cache_key]
-                continue
-
-            bfres_files = find_bfres(loader, info.bfres)
-            if not bfres_files:
-                logger.warning("BFRES not found: %s, %s", info.bfres, info.mainModel) # Theese files have a .sbitemico present
-                info.mainModel = None
-                cache[cache_key] = None
-                continue
-
-            for file in bfres_files:
-                model_bfres = Bfres.from_path(file)
-
-                if info.mainModel is None:
-                    contents = model_bfres.list_models()
-                    assert len(contents) == 1
-                    info.mainModel = contents[0]
-
-                scene = model_bfres.decode_model(info.mainModel)
-
-                if scene is not None:
-                    break
-            else:
-                logger.warning("Model not found in bfres: %s, %s, %s", bfres_files, info.bfres, info.mainModel)
-                info.mainModel = None
-                cache[cache_key] = None
-                continue
-
-            if scene.is_empty:
-                logger.warning("Scene empty: %s, %s, %s", bfres_files, info.bfres, info.mainModel)
-                info.mainModel = None
-                cache[cache_key] = None
-                continue
-
-            cache[cache_key] = info.mainModel
-
-            scene.export(os.path.join("export/models/", f"{info.mainModel}.glb"))
-            # TODO: Names might not be unique
-
-        else:
-            logger.warning("No ActorInfo for: %s", i)
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        futures = [
+            executor.submit(export_model_by_name, bfres_name, main_model, loader, export_models_dir)
+            for (bfres_name, main_model) in groups
+        ]
+        for future in tqdm(as_completed(futures), total=len(futures)):
+            cache_key, resolved_model, warning = future.result()
+            if warning:
+                logger.warning("%s", warning)
+            for info in groups[cache_key]:
+                info.mainModel = resolved_model
 
     with open(Path(export_path, "actor_info.json"), "w") as f:
         json.dump(actor_info.as_clean_dict(), f)

@@ -9,6 +9,10 @@ from oead import yaz0
 from common.bfres.ftex import FTEXHeader, TEXTURE_FORMATS
 from common.bfres.fmdl.fmdl import FMDLHeader
 from common.bfres.index import IndexGroup, make_index_group_struct
+from common.bfres.fmdl.util import fmat_to_trimesh_material
+from common.bfres.fmdl.fmat import FMATHeader
+from trimesh.visual.material import Material, PBRMaterial
+from trimesh.visual import TextureVisuals
 
 import logging
 logger = logging.getLogger(__name__)
@@ -71,6 +75,12 @@ class Bfres:
                 self.index_groups.append(None)
                 logger.warning("Unsupported type: %d", file_type)
 
+    def fmdl(self) -> IndexGroup[FMDLHeader]:
+        return self.index_groups[0]
+
+    def ftex(self) -> IndexGroup[FTEXHeader]:
+        return self.index_groups[1]
+
     def list_models(self) -> list[str]:
         igroup: IndexGroup[FMDLHeader] = self.index_groups[0]
         return [i.name for i in igroup.entries if i.name]
@@ -79,7 +89,7 @@ class Bfres:
         igroup: IndexGroup[FTEXHeader] = self.index_groups[1]
         return [i.name for i in igroup.entries if i.name]
     
-    def decode_model(self, model_name: str, lod_level: int = 0) -> trimesh.Scene | None:
+    def decode_model(self, model_name: str | None, lod_level: int = 0, texture_bfres: Bfres | None = None) -> trimesh.Scene | None:
         igroup: IndexGroup[FMDLHeader] = self.index_groups[0]
         
         for entry in igroup.entries:
@@ -92,10 +102,30 @@ class Bfres:
             elif entry.data.file_name != model_name:
                 continue
 
+            material_cache: dict[int, Material] = {}
+            def fetch_material(index: int):
+                if index in material_cache:
+                    return material_cache[index]
+                
+                fmat: FMATHeader | None = None
+                for fmat_entry in entry.data.fmat.entries:
+                    if fmat_entry.data and fmat_entry.data.section_index == index:
+                        fmat = fmat_entry.data
+
+                if texture_bfres and fmat:
+                    material = fmat_to_trimesh_material(fmat, texture_bfres)
+                else:
+                    material = PBRMaterial()
+
+                material_cache[index] = material
+                return material
+            
+
             scene = trimesh.Scene()
             for shape in entry.data.fshp.entries:
                 if not shape.data:
                     continue
+                
                 
                 raw_vertices = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_p0")
                 raw_normals = entry.data.fvtx[shape.data.fvtx_index].get_attribute("_n0")
@@ -108,13 +138,13 @@ class Bfres:
                 raw_indices = lod.build_indices()
                 faces = raw_indices.astype(np.int32).reshape(-1, 3)
                 mesh = trimesh.Trimesh(vertices=vertices, faces=faces, vertex_normals=normals, process=False)
-                
+
                 if raw_uvs is not None:
                     uvs = raw_uvs[:, :2].astype(np.float32)
-                    material = trimesh.visual.material.PBRMaterial()
-                    mesh.visual = trimesh.visual.TextureVisuals(uv=uvs, material=material)
+                    uvs[:, 1] = 1.0 - uvs[:, 1] # bruh
+                    mesh.visual = TextureVisuals(uv=uvs, material=fetch_material(shape.data.fmat_index))
 
-                scene.add_geometry(mesh)
+                scene.add_geometry(mesh, node_name=shape.data.name)
             return scene
 
         return None

@@ -1,6 +1,6 @@
 import dataclasses
 import construct as cs
-from construct_typed import DataclassMixin, csfield, DataclassStruct, csfield_noinit, csfield_const
+from construct_typed import DataclassMixin, csfield, csfield_noinit, csfield_const
 from typing import Callable
 import numpy as np
 import texture2ddecoder

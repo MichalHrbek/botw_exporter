@@ -4,6 +4,7 @@ from construct_typed import DataclassMixin, csfield, DataclassStruct, csfield_no
 from common.bfres.index import IndexGroup, make_index_group_struct
 from common.bfres.fmdl.fshp import FSHPHeader
 from common.bfres.fmdl.fvtx import FVTXHeader
+from common.bfres.fmdl.fmat import FMATHeader
 
 U8 = cs.Int8ub
 U16 = cs.Int16ub
@@ -46,4 +47,9 @@ class FMDLHeader(DataclassMixin):
     fshp: IndexGroup[FSHPHeader] = csfield(cs.Pointer(
         cs.this._base + 0x14 + cs.this.fshp_offset,
         make_index_group_struct(FSHPHeader)
+    ))
+
+    fmat: IndexGroup[FMATHeader] = csfield(cs.Pointer(
+        cs.this._base + 0x18 + cs.this.fmat_offset,
+        make_index_group_struct(FMATHeader)
     ))
